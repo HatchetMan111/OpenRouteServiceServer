@@ -157,6 +157,249 @@ bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com
 Manuell nach `pct stop <ID> && pct destroy <ID> --purge` ggf. `pvesm status` prüfen und
 nicht mehr benötigte Templates/Snapshots aufräumen.
 
+## Produktiv nutzen
+
+openrouteservice ist eine **REST-API für Routing** – kein fertiges Karten-Frontend. Die von
+ORS ausgelieferte Swagger UI ist nur eine interaktive API-Dokumentation; `/` und `/ors/`
+liefern bewusst 404 (siehe „UI / PWA-Status“). Produktiv heißt deshalb: **echte OSM-Daten**,
+**ausreichend RAM**, ein **Reverse Proxy mit TLS und Zugriffsschutz** davor – und ein Client
+(eigene Web-/Mobile-App mit Karte, GIS oder Backend), der die API aufruft.
+
+### 1. Produktive Architektur
+
+```
+Client / Web-App / PWA / GIS
+        │ HTTPS + API-Key oder Basic Auth
+        ▼
+Reverse Proxy (nginx / Caddy / Traefik)   ← TLS, Auth, Rate-Limit, Logs
+        │ HTTP im internen Netz, Port 8080 nicht öffentlich
+        ▼
+openrouteservice-CT  →  /ors/v2/directions/...  /ors/v2/matrix/...  /ors/v2/isochrones/...
+```
+
+- **Port 8080 nicht ins Internet stellen:** per PVE-Firewall bzw. Firewall im CT nur den
+  Reverse Proxy auf `8080` zugreifen lassen. ORS bringt **keine Benutzerverwaltung, keine
+  API-Keys, kein TLS und kein Rate-Limit** mit.
+- Der Proxy beendet TLS, prüft API-Key oder Basic Auth, begrenzt Anfragen pro IP und leitet
+  den Pfad `/ors/...` unverändert an `http://<CT-IP>:8080` weiter.
+- **Swagger UI/OpenAPI in Produktion abschalten**, wenn sie nicht gebraucht werden – in
+  `/opt/openrouteservice/config/ors-config.yml`:
+
+  ```yaml
+  springdoc:
+    swagger-ui:
+      enabled: false
+    api-docs:
+      enabled: false
+  ```
+
+  Danach im CT `systemctl restart openrouteservice`. Wer die Doku intern braucht, lässt sie
+  aktiv und schützt `/ors/swagger-ui/` sowie `/ors/v2/api-docs` zusätzlich im Proxy (oder
+  erlaubt sie nur aus dem Admin-/VPN-Netz).
+
+Beispiel **nginx** (`/etc/nginx/conf.d/openrouteservice.conf` auf dem Proxy; Domain, Token und
+Zertifikatspfade anpassen):
+
+```nginx
+limit_req_zone $binary_remote_addr zone=ors:10m rate=5r/s;
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name routing.example.de;
+
+    ssl_certificate     /etc/letsencrypt/live/routing.example.de/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/routing.example.de/privkey.pem;
+
+    client_max_body_size 1m;
+
+    location /ors/ {
+        # API-Key-Schutz – langes Zufallstoken, nicht ins Repo schreiben
+        if ($http_x_api_key != "DEIN-LANGES-GEHEIMES-TOKEN") {
+            return 401;
+        }
+        limit_req zone=ors burst=10 nodelay;
+
+        # Proxy auf anderem Host: http://10.120.1.53:8080
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+}
+```
+
+Clients rufen dann `https://routing.example.de/ors/v2/...` mit Header
+`X-API-Key: DEIN-LANGES-GEHEIMES-TOKEN` auf. TLS-Zertifikate gibt es z. B. per `certbot`;
+Caddy erledigt das automatisch. Statt API-Key geht auch Basic Auth (`auth_basic`) oder ein
+vorgeschaltetes API-Gateway. Der Proxy steht entweder auf einem eigenen Host oder im selben
+CT wie ORS (`proxy_pass http://127.0.0.1:8080`); in letzterem Fall Port 8080 zusätzlich per
+Firewall auf das Loopback/den Proxy beschränken.
+
+### 2. Echte OSM-Daten statt Heidelberg-Test-Extrakt
+
+Der standardmäßig geladene Heidelberger Extrakt (2,5 MB) ist **nur zum Testen** gedacht. Für
+den produktiven Betrieb einen regionalen Extrakt von
+[Geofabrik](https://download.geofabrik.de/) verwenden. Orientierung (Upstream-Doku; die
+PBF-Größe für Baden-Württemberg wurde am 2026-12-23 mit ~657 MB geprüft):
+
+| Region | PBF-Größe | RAM-Richtwert | Disk |
+|---|---|---|---|
+| Heidelberg (Default, Test) | 2,5 MB | 2048 MB CT-RAM, JVM-Xmx 1024m | 8 GB |
+| Baden-Württemberg | ~657 MB | 4096 MB CT-RAM (JVM-Xmx automatisch 2176m) | 16–32 GB |
+| Deutschland | ~3 GB | ~8 GB RAM | 64 GB+ |
+| Planet | ~50 GB | ~100 GB+ (viele Profile) | mehrere TB |
+
+Der Installer berechnet `JVM_XMX` aus dem CT-RAM (55 %, min. 512 MB, gerundet auf 128 MB);
+bei `RAM=4096` also **2176m**; mit `JVM_XMX=...` überschreibbar. Faustregel:
+`Xmx ≈ PBF-Größe × Anzahl aktiver Profile × 2`. RAM ist der Flaschenhals beim Graph-Build –
+zu wenig Heap endet in `OutOfMemoryError`. Auf **ProxSmartHome** (Host ~7,7 GB RAM, viele
+CTs) ist ein 4-GB-CT nur bei ausreichend freiem Host-RAM sinnvoll; Deutschland ist auf diesem
+Host nicht realistisch – dafür einen größeren Host nehmen.
+
+Neuer CT mit eigenem Extrakt (Beispiel Baden-Württemberg, nicht-interaktiv):
+
+```bash
+OSM_PBF_URL="https://download.geofabrik.de/europe/germany/baden-wuerttemberg-latest.osm.pbf" \
+RAM=4096 DISK=32 CPU=2 \
+bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/OpenRouteServiceServer/main/install/openrouteservice.sh)" -- --non-interactive
+```
+
+- **Startdauer:** Der Installer wartet maximal 10 Minuten auf `ready`. Bei großen Extrakten
+  kann er mit Exit 1 enden, **obwohl der Dienst weiterbaut**. Dann nicht hektisch neu starten,
+  sondern beobachten: `pct exec <ID> -- journalctl -u openrouteservice -f` und
+  `curl http://<CT-IP>:8080/ors/v2/health` (503 beim Bau, 200 `{"status":"ready"}` danach).
+  Der erste Build kann Minuten bis Stunden dauern.
+- **Bestehenden CT umstellen:** zuerst RAM/Heap anpassen (auf dem Host
+  `pct set <ID> --memory 4096 --swap 4096`; im CT in
+  `/etc/systemd/system/openrouteservice.service` `-Xmx1024m` durch `-Xmx2176m` ersetzen,
+  `systemctl daemon-reload`, CT einmal neu starten, damit die neue RAM-Grenze gilt). Danach
+  im CT (`pct enter <ID>`, als `root`):
+
+  ```bash
+  cd /opt/openrouteservice/files
+  curl -fLO https://download.geofabrik.de/europe/germany/baden-wuerttemberg-latest.osm.pbf
+  curl -fLO https://download.geofabrik.de/europe/germany/baden-wuerttemberg-latest.osm.pbf.md5
+  md5sum -c baden-wuerttemberg-latest.osm.pbf.md5
+
+  systemctl stop openrouteservice
+  mv -f baden-wuerttemberg-latest.osm.pbf data.osm.pbf
+  rm -f baden-wuerttemberg-latest.osm.pbf.md5
+  chown ors:ors data.osm.pbf && chmod 640 data.osm.pbf
+  rm -rf /opt/openrouteservice/graphs/*
+  systemctl start openrouteservice
+  ```
+
+  Der Höhen-Cache (`/opt/openrouteservice/elevation_cache`) kann bleiben; neue Kacheln werden
+  nachgeladen. Alte Graphen werden immer dann ungültig, wenn sich PBF, Profile oder
+  Build-Einstellungen ändern.
+
+### 3. Profile und CORS
+
+Standardmäßig ist nur `driving-car` aktiv. Jedes weitere Profil kostet eigenen Graph, RAM und
+Build-Zeit. In `/opt/openrouteservice/config/ors-config.yml` unter `ors.engine.profiles` z. B.:
+
+```yaml
+ors:
+  engine:
+    profiles:
+      driving-car:
+        enabled: true
+      cycling-regular:
+        enabled: true
+      foot-walking:
+        enabled: true
+```
+
+Danach `systemctl restart openrouteservice`; neue Profile werden beim Start gebaut (bestehende
+Graphen bleiben, solange sich ihre Einstellungen nicht ändern). Verfügbare Profile sind u. a.
+`driving-car`, `driving-hgv`, `cycling-regular`, `cycling-road`, `cycling-mountain`,
+`foot-walking`, `foot-hiking` und `wheelchair` – nur die aktivieren, die gebraucht werden.
+`--update` überschreibt `ors-config.yml` nicht.
+
+**CORS** ist nur nötig, wenn eine Web-App die API direkt aus dem Browser aufruft (Backend-zu-
+Backend braucht kein CORS). Standard ist `allowed_origins: "*"`; für Produktion auf die eigenen
+Origins einschränken und – falls der Proxy einen eigenen Header wie `X-API-Key` prüft – diesen
+in `allowed_headers` aufnehmen:
+
+```yaml
+ors:
+  cors:
+    allowed_origins: "https://app.example.de"
+    allowed_headers: "Content-Type, X-Requested-With, accept, Origin, Authorization, X-API-Key"
+```
+
+Mehrere Origins gehen kommagetrennt. Nach Änderungen `systemctl restart openrouteservice`.
+
+### 4. API aufrufen (Beispiele)
+
+Basis-URL ist intern `http://<CT-IP>:8080/ors`, produktiv hinter dem Proxy
+`https://routing.example.de/ors` (plus ggf. `X-API-Key`-Header). Koordinaten sind immer
+**`[Länge, Breite]`** (lon, lat, WGS84). Die Profile in der URL müssen aktiviert sein.
+
+```bash
+BASE="http://10.120.1.53:8080/ors"   # produktiv: https://routing.example.de/ors
+
+# Health (200 = ready; 503 während Graph-Build)
+curl -sS "$BASE/v2/health"
+
+# Route (GET, Standardantwort GeoJSON)
+curl -sS "$BASE/v2/directions/driving-car?start=8.687872,49.420318&end=8.676581,49.418204" \
+  | jq '.features[0].properties.summary'
+
+# Route (POST, JSON; Abbiegehinweise)
+curl -sS -X POST "$BASE/v2/directions/driving-car" \
+  -H 'Content-Type: application/json' -H 'Accept: application/json' \
+  -d '{"coordinates":[[8.687872,49.420318],[8.676581,49.418204]],"instructions":true}' \
+  | jq '{summary: .routes[0].summary, steps: [.routes[0].segments[0].steps[] | .instruction]}'
+
+# Matrix (Distanzen/Dauern zwischen mehreren Punkten)
+curl -sS -X POST "$BASE/v2/matrix/driving-car" -H 'Content-Type: application/json' \
+  -d '{"locations":[[8.687872,49.420318],[8.676581,49.418204]],"metrics":["distance","duration"]}' \
+  | jq '.distances, .durations'
+
+# Isochronen (300 s Fahrzeit um einen Punkt; Standardantwort GeoJSON)
+curl -sS -X POST "$BASE/v2/isochrones/driving-car" -H 'Content-Type: application/json' \
+  -d '{"locations":[[8.687872,49.420318]],"range":[300]}' \
+  | jq '.features[0].properties'
+```
+
+Beispielantworten (gekürzt): `summary` = `{"distance":1322.4,"duration":271.6}`,
+`steps` = Liste der Abbiegehinweise, `distances`/`durations` = 2×2-Matrizen,
+Isochronen-Properties = `{"center":[8.68787,49.42032],"value":300.0}`.
+
+- Weitere Endpunkte: `/v2/snap/{profile}`, `/v2/match/{profile}`, `/v2/export/{profile}`;
+  die vollständige Spezifikation liefert `/ors/v2/api-docs` (OpenAPI 3) bzw. die Swagger UI.
+- **Adress-Geocoding ist nicht Teil des selbst gehosteten ORS-JARs.** ORS routet Koordinaten;
+  Adressen müssen Clients vorher auflösen (z. B. über einen separaten Nominatim-/Geocoder-
+  Dienst) oder per Karte/Autocomplete als Koordinaten liefern.
+- Offizielle Upstream-Clients (Python-Paket `openrouteservice`, JS-Paket
+  `openrouteservice-js`) sprechen dieselbe v2-API; `base_url` dabei auf die eigene Instanz
+  zeigen lassen.
+- Für eine eigene Webkarte/PWA: Karte mit Leaflet, MapLibre oder OpenLayers rendern, Punkte
+  über die ORS-Endpunkte routen und das GeoJSON direkt als Layer anzeigen. ORS liefert nur
+  Routingdaten/GeoJSON – kein Karten-Tile-Hosting und kein fertiges Frontend.
+
+### 5. Betrieb, Monitoring und Updates
+
+- **Health-Monitoring:** `GET /ors/v2/health` alle 30–60 s; `200 {"status":"ready"}`
+  bedeutet bereit, `503` läuft noch beim Graph-Build. Zusätzlich
+  `pct exec <ID> -- systemctl is-active openrouteservice`.
+- **Logs:** `pct exec <ID> -- journalctl -u openrouteservice -f` (systemd) und
+  `/opt/openrouteservice/logs/ors.log`. `Restart=always` startet den Dienst nach Absturz neu;
+  die Startfreigabe dauert bei großen Graphen, bis der Graph geladen/gebaut ist.
+- **Update:** `… -- --update` holt das neueste Release, tauscht nur `ors.jar`, lässt Config,
+  PBF und Höhen-Cache unangetastet und löscht bei einem Versionswechsel `graphs/*` (Neubau
+  beim Start, Downtime je nach Region). Vor produktiven Updates Backup/Snapshot anlegen und
+  ein Wartungsfenster einplanen; `--update` wartet ebenfalls nur 10 Minuten auf `ready`.
+- **Backup:** Wichtig sind `/opt/openrouteservice/config/ors-config.yml` und die PBF; Graphen
+  und Höhen-Cache sind neu aufbaubar. Komplettsicherung: `vzdump <ID> --storage <backup> --mode snapshot`.
+- **Kapazität:** Host-RAM ist die entscheidende Größe, nicht die Anzahl der vCPUs. `htop`/
+  `free -m` auf dem Host und `journalctl` im CT beobachten; bei `OutOfMemoryError` RAM und
+  `JVM_XMX` erhöhen (Regel: `Xmx ≈ PBF-Größe × Profile × 2`, mindestens ~1,5–2 GB für kleine
+  Extrakte).
+
 ## Architektur
 
 ```
@@ -345,4 +588,6 @@ API-Dokumentation; sie ist kein installierbares Web-App-Frontend.
 - **PWA-Fazit:** Eine echte PWA (Manifest, Icons, Service Worker, Offline-Shell) wäre ein
   separates Frontend-Projekt und ist nicht Teil von openrouteservice; hier wird bewusst keine
   solche UI vorgetäuscht. Für Mobilgeräte empfiehlt sich die REST-API über eine eigene App;
-  die Swagger UI dient als Nachschlagewerk.
+  die Swagger UI dient als Nachschlagewerk. Wie man ORS produktiv als Backend einsetzt
+  (Reverse Proxy mit TLS/API-Key, echte OSM-Daten, API-Beispiele), steht oben unter
+  „Produktiv nutzen“.
