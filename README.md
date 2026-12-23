@@ -107,7 +107,7 @@ Der Installer gibt am Ende IP, Port, URLs und das Root-Passwort aus. Typische Ad
 |---|---|
 | Basis / Kontext | `http://<CT-IP>:8080/ors` |
 | Health | `http://<CT-IP>:8080/ors/v2/health` → `{"status":"ready"}` |
-| Swagger UI (API-Doku, „Try it out") | `http://<CT-IP>:8080/ors/swagger-ui/index.html` |
+| Swagger UI (API-Doku; „Try it out“ nutzt die im OpenAPI-Dokument hinterlegten Server-URLs) | `http://<CT-IP>:8080/ors/swagger-ui/index.html` |
 | OpenAPI-Spezifikation | `http://<CT-IP>:8080/ors/v2/api-docs` |
 | Beispielroute (Heidelberg) | `http://<CT-IP>:8080/ors/v2/directions/driving-car?start=8.687872,49.420318&end=8.676581,49.418204` |
 
@@ -236,29 +236,108 @@ Idempotenz, Fehlerkette, One-Liner).
 <!-- LIVE-EVIDENCE-START -->
 ## Tests & Live-Nachweis
 
-**Lokaler Smoke-Test:** ORS 10.2.0 mit Temurin JRE 25, `-Xms256m -Xmx1024m` und
-Heidelberg-PBF lokal gestartet: `/ors/v2/health` → `200 {"status":"ready"}`,
-`/ors/v2/status` → 200, Swagger UI → 200, `/ors/v2/api-docs` → 200,
-Beispielroute `driving-car` → 200 (`application/geo+json`), gemessener RSS ~490 MB.
-Der erste Start lud Höhendaten (SRTM) nach und baute Graphen (~26 MB).
+Stand: **2026-12-23**, getesteter Commit `c67d7fdfdf709f6dead4460d69a582a6a1dcc21d` (`main`),
+Script-SHA-256 `8a64cadffdc256493343349d2e0c30c5dc94b576556bdc76306d14ee4a4974ba`.
+Der One-Liner wurde über die veröffentlichte Raw-URL ausgeführt, nicht aus der lokalen Arbeitskopie.
 
-**Mock-Harness (`harness/run.sh`):** `bash -n` + `shellcheck -S warning` clean;
-**146/146** Tests grün (u. a. Storage-Auswahl inkl. Thin-Pool-Reserve, Template-Arch-
-Filter, ID-Kollision mit VM, Idempotenz/Update, Status, Uninstall mit/ohne `--yes`,
-Fehlerkette, `bash -c`-/$0-Fallback-One-Liner-Formen, JVM-Heap-Rendering, Unit-Inhalt).
+### Lokaler Smoke-Test
 
-**Live-Test auf Proxmox VE (ProxSmartHome):** wird nach dem Test hier ergänzt.
+ORS 10.2.0 mit Temurin JRE 25, `-Xms256m -Xmx1024m` und Heidelberg-PBF lokal gestartet:
+`/ors/v2/health` → `200 {"status":"ready"}`, `/ors/v2/status` → 200, Swagger UI → 200,
+`/ors/v2/api-docs` → 200, Beispielroute `driving-car` → 200 (`application/geo+json`),
+gemessener RSS ~490 MB. Der erste Start lud Höhendaten (SRTM) nach und baute Graphen (~26 MB).
+
+### Mock-Harness (`harness/run.sh`)
+
+`bash -n` + `shellcheck -S warning` clean; **146/146** Tests grün (u. a. Storage-Auswahl inkl.
+Thin-Pool-Reserve, Template-Arch-Filter, ID-Kollision mit VM, Idempotenz/Update, Status,
+Uninstall mit/ohne `--yes`, Fehlerkette, `bash -c`-/$0-Fallback-One-Liner-Formen,
+JVM-Heap-Rendering, Unit-Inhalt, `onboot`-Prüfung).
+
+### Live-Test auf Proxmox VE (ProxSmartHome)
+
+Host: **ProxSmartHome**, `pve-manager/9.1.1/42db4a6cf33dac83`, Kernel `6.17.2-2-pve`, amd64;
+bestehender Host mit vielen CTs/VMs und knappem Thin-Pool.
+
+- **Storage-Wahl:** `local-lvm` 73,71 % belegt → Thin-Pool-Reserve (25 % / min. 5 GB) nicht
+  erfüllt; der Installer wählte automatisch `local` (`dir`, 22,7 GB frei) und nutzte
+  `local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst`.
+- **Container:** ID **118** (nächste freie ID), Hostname `openrouteservice`, unprivileged,
+  2 vCPU, 2048 MB RAM, 2048 MB Swap, 8 GB Rootfs `local:118/vm-118-disk-0.raw`,
+  `features: nesting=1,keyctl=1`, `onboot: 1`, `vmbr0` + DHCP → **10.120.1.53**.
+- **Installationslauf** (One-Liner mit `-- --non-interactive`, 2026-12-23 09:48–09:53):
+  **Exit 0**; Protokoll auf dem Host: `/root/openrouteservice-install-2026-12-23-094836.log`.
+- **Laufzeit:** Temurin JRE `25.0.5.1` (2026-11-17 LTS); `ors.jar` 85.189.692 Bytes
+  (v10.2.0, SHA-256 `da12bfad…f38c2cd`); `data.osm.pbf` 2.490.706 Bytes (Heidelberg);
+  JVM `-Xms256m -Xmx1024m -XX:+UseG1GC -XX:ParallelGCThreads=2`; Prozess läuft als
+  Benutzer `ors`, lauscht auf `*:8080`, RSS ~472 MB.
+- **Graph-Build:** Graphen 26 MB, Elevation-Cache 106 MB (beim ersten Start nachgeladen);
+  `Started Application in 12.954 seconds`; Health-Poll `503 {"status":"not ready"}` → `200`.
+- **HTTP-Checks:** `/ors/v2/health` 200 `{"status":"ready"}`; `/ors/v2/status` 200;
+  `/ors/swagger-ui/index.html` 200; `/ors/v2/api-docs` 200; `/ors/v2/api-docs/swagger-config` 200;
+  `/` 404; `/ors` 302 → `/ors/` (404).
+- **Beispielroute** `GET /ors/v2/directions/driving-car?start=8.687872,49.420318&end=8.676581,49.418204`:
+  HTTP 200, `application/geo+json;charset=UTF-8`, **1322,4 m / 271,6 s**.
+
+**Reboot-Test** (2026-12-23 09:56): `pct reboot 118` → Container `running`,
+`openrouteservice.service` `enabled` + `active`, `onboot: 1`, gleiche IP `10.120.1.53`.
+Health nach ~15 s wieder `200 {"status":"ready"}`, Beispielroute 200 (1322,4 m / 271,6 s).
+
+**Update-Test** (2026-12-23 09:57–09:59): veröffentlichter One-Liner mit
+`-- --update --non-interactive` (ohne `--id`; erkennt CT 118 automatisch am Hostnamen) →
+**Exit 0** nach 83 s. Version v10.2.0 → v10.2.0 (aktuellstes Release); `ors-config.yml`,
+`data.osm.pbf` und `ors.jar` sind byte-identisch (gleiche SHA-256-Summen), Graph-Hash bleibt
+gleich (kein Neuaufbau bei gleicher Version), Dienst `active`/`enabled`, Health 200, Route 200.
+Ein Update über einen Versionssprung (mit Graph-Neubau) war live nicht möglich, weil v10.2.0
+das neueste Release ist; dieser Pfad ist durch die Mock-Harness abgedeckt.
+
+**Status-Test** (2026-12-23 09:59): `… -- --status --id 118` → **Exit 0**, meldet CT 118,
+`running`, Service `active`, Version `v10.2.0`, Basis-URL `http://10.120.1.53:8080/ors`,
+Health `{"status":"ready"} (HTTP 200)`.
+
+### UI-Check (Playwright, Chromium)
+
+Getestet wurde die Swagger UI unter `http://10.120.1.53:8080/ors/swagger-ui/index.html`
+(17 Operationen geladen, 0 Konsolenfehler, 0 fehlgeschlagene Requests).
+
+| Breite | Dokumentbreite | Horizontaler Überlauf | Beobachtung |
+|---|---|---|---|
+| 320 px | 326 px | 6 px | Titel „Openrouteservice“ rechts angeschnitten; tiefe Schema-Blöcke zu schmal |
+| 360–430 px | = Viewport | 0 px | Dokumentbreite stabil; einzelne lange Schema-Bezeichner werden rechts beschnitten |
+| 768–1920 px | = Viewport | 0 px | sauber; Topbar 60 px (unter 768 px umbrechend auf 146 px), alle 17 Operationen sichtbar |
+
+**Smartphone-Emulation** (Pixel-8-Profil, 390/430 px, `isMobile` + Touch): Das Upstream-`index.html`
+hat **kein `<meta name="viewport">`**; der Layout-Viewport ist 980 px und wird auf 0,398 (390 px)
+bzw. 0,439 (430 px) herunterskaliert → sehr kleine Schrift, kein eigenes Mobile-Layout.
+
+Screenshots: [320 px](docs/evidence/swagger-320.png) · [390 px](docs/evidence/swagger-390.png) ·
+[768 px](docs/evidence/swagger-768.png) · [1440 px](docs/evidence/swagger-1440.png) ·
+[Mobile-Emulation 390 px](docs/evidence/swagger-mobile-emulated-390.png)
 <!-- LIVE-EVIDENCE-END -->
 
 ## UI / PWA-Status
 
-openrouteservice bringt **keine eigene Web-UI** mit; die einzige Weboberfläche ist die
-**Swagger UI** unter `/ors/swagger-ui/index.html` (interaktive OpenAPI-Dokumentation des
-REST-Dienstes). Es gibt **kein Web-App-Manifest, keine Icons, keinen Service Worker und
-keine Offline-Fähigkeit** — ORS ist eine reine Online-API (online-only). `/` liefert
-erwartungsgemäß 404 (kein Root-UI); die API liegt unter dem Context-Pfad `/ors` mit
-Health, Docs und Directions darunter.
+**Kurz:** openrouteservice bringt **keine eigene Web-UI und keine PWA** mit. Die einzige
+Weboberfläche ist die Upstream-**Swagger UI** (`/ors/swagger-ui/index.html`) zur
+API-Dokumentation; sie ist kein installierbares Web-App-Frontend.
 
-Die Swagger UI wird im Live-Test auf Mobil- (320–430 px) und Desktop-Breiten
-(1024–1920 px) mit Playwright geprüft; Screenshots und Messwerte stehen im Abschnitt
-„Tests & Live-Nachweis". Details folgen nach dem Live-Test.
+- **Kein Web-App-Manifest:** kein `<link rel="manifest">`; `/manifest.webmanifest`,
+  `/ors/manifest.webmanifest`, `/ors/swagger-ui/manifest.json` und
+  `/ors/swagger-ui/manifest.webmanifest` → **404**.
+- **Keine PWA-Bausteine:** keine PWA-Icons, kein `theme-color`, kein `apple-touch-icon`
+  (`favicon-32x32.png` liefert 200), **kein Service Worker** (`navigator.serviceWorker.getRegistrations()` → 0;
+  `/sw.js`, `/ors/sw.js`, `/service-worker.js` → 404), keine Offline-Fähigkeit.
+  ORS ist eine reine Online-API.
+- **Kein `<meta name="viewport">`:** Auf echten Smartphones rendert die Swagger UI als
+  980-px-Layout herunterskaliert (siehe UI-Check). Am Desktop/Tablet ist sie bei 768–1920 px
+  sauber; ab 360 px bleibt die Dokumentbreite stabil, bei 320 px gibt es 6 px Überlauf.
+- **Routen:** `/` liefert 404 (kein Root-UI); `/ors` leitet mit 302 auf `/ors/` weiter (404).
+  API-Endpunkte liegen unter `/ors/v2/...`.
+- **„Try it out“ in der Swagger UI:** nutzt die im OpenAPI-Dokument hinterlegten Server-URLs
+  (`https://api.heigit.org/openrouteservice` und `http://localhost:8080/ors`) — nicht
+  automatisch die IP des Containers. Für Tests der eigenen Instanz die curl-Beispiele oben
+  bzw. einen HTTP-Client verwenden.
+- **PWA-Fazit:** Eine echte PWA (Manifest, Icons, Service Worker, Offline-Shell) wäre ein
+  separates Frontend-Projekt und ist nicht Teil von openrouteservice; hier wird bewusst keine
+  solche UI vorgetäuscht. Für Mobilgeräte empfiehlt sich die REST-API über eine eigene App;
+  die Swagger UI dient als Nachschlagewerk.
