@@ -14,7 +14,7 @@ im Stil der Proxmox VE Community Scripts.
 ## Einzeiler
 
 ```bash
-bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/openrouteservice-Proxmox/main/install/openrouteservice.sh)"
+bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/OpenRouteServiceServer/main/install/openrouteservice.sh)"
 ```
 
 Das Script muss **auf dem Proxmox-Host** (als `root`) ausgeführt werden.
@@ -22,7 +22,7 @@ Das Script muss **auf dem Proxmox-Host** (als `root`) ausgeführt werden.
 Nicht-interaktiv (Automation, Defaults oder Umgebungsvariablen):
 
 ```bash
-bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/openrouteservice-Proxmox/main/install/openrouteservice.sh)" -- --non-interactive
+bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/OpenRouteServiceServer/main/install/openrouteservice.sh)" -- --non-interactive
 ```
 
 Optionen stehen immer **hinter** dem schließenden Anführungszeichen (mit `--` davor).
@@ -63,7 +63,7 @@ RAM. Der Installer wartet bis zu 10 Minuten auf `ready` — bei großen Extrakte
 ## Optionen
 
 ```bash
-bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/openrouteservice-Proxmox/main/install/openrouteservice.sh)" -- [Optionen]
+bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/OpenRouteServiceServer/main/install/openrouteservice.sh)" -- [Optionen]
 ```
 
 | Option | Bedeutung |
@@ -122,7 +122,7 @@ curl -sS "http://<CT-IP>:8080/ors/v2/directions/driving-car?start=8.687872,49.42
 
 ```bash
 OSM_PBF_URL="https://download.geofabrik.de/europe/germany/baden-wuerttemberg-latest.osm.pbf" \
-  bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/openrouteservice-Proxmox/main/install/openrouteservice.sh)" -- --non-interactive
+  bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/OpenRouteServiceServer/main/install/openrouteservice.sh)" -- --non-interactive
 ```
 
 Die Datei landet als `/opt/openrouteservice/files/data.osm.pbf`. Nach einem manuellen
@@ -135,7 +135,7 @@ und Bauzeit.
 ### Update
 
 ```bash
-bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/openrouteservice-Proxmox/main/install/openrouteservice.sh)" -- --update
+bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/OpenRouteServiceServer/main/install/openrouteservice.sh)" -- --update
 ```
 
 Ablauf: neues Release-Tag ermitteln → `ors.jar` als `ors.jar.new` laden und prüfen
@@ -148,10 +148,10 @@ Schlägt der Download fehl, läuft die alte Version unverändert weiter.
 
 ```bash
 # Status
-bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/openrouteservice-Proxmox/main/install/openrouteservice.sh)" -- --status
+bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/OpenRouteServiceServer/main/install/openrouteservice.sh)" -- --status
 
 # Deinstallation (fragt nach; --yes überspringt die Rückfrage)
-bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/openrouteservice-Proxmox/main/install/openrouteservice.sh)" -- --uninstall --yes
+bash -c "$(wget --no-cache --no-cookies -qLO - https://raw.githubusercontent.com/HatchetMan111/OpenRouteServiceServer/main/install/openrouteservice.sh)" -- --uninstall --yes
 ```
 
 Manuell nach `pct stop <ID> && pct destroy <ID> --purge` ggf. `pvesm status` prüfen und

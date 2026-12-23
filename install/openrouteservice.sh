@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 #  openrouteservice – Proxmox VE One-Liner Installer (Community-Scripts-Stil)
-#  Repo:     https://github.com/HatchetMan111/openrouteservice-Proxmox
+#  Repo:     https://github.com/HatchetMan111/OpenRouteServiceServer
 #  Upstream: https://github.com/GIScience/openrouteservice (GPL-3.0)
 #  Zweck:    Erstellt einen Debian-13-LXC (unprivileged), installiert Temurin
 #            JRE 25 + ors.jar aus dem offiziellen GitHub-Release, legt eine
@@ -34,7 +34,7 @@ SERVICE_USER="ors"
 HEALTH_PATH="/ors/v2/health"
 SWAGGER_PATH="/ors/swagger-ui/index.html"
 REPO_BRANCH="main"
-REPO_RAW_URL="https://raw.githubusercontent.com/HatchetMan111/openrouteservice-Proxmox/${REPO_BRANCH}"
+REPO_RAW_URL="https://raw.githubusercontent.com/HatchetMan111/OpenRouteServiceServer/${REPO_BRANCH}"
 LOG_FILE="/tmp/${APP_SLUG}-install.log"
 
 # ── Defaults (per Umgebungsvariable überschreibbar) ──────────────────────────
@@ -436,7 +436,7 @@ create_container() {
     --features "nesting=1,keyctl=1"
     --onboot 1
     --start 1
-    --description "${APP_NAME} - https://github.com/HatchetMan111/openrouteservice-Proxmox"
+    --description "${APP_NAME} - https://github.com/HatchetMan111/OpenRouteServiceServer"
   )
   [[ -n "$CT_PASSWORD" ]] && args+=(--password "$CT_PASSWORD")
 
