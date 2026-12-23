@@ -1,0 +1,28 @@
+[Unit]
+Description=openrouteservice – OpenStreetMap routing engine (REST API)
+Documentation=https://giscience.github.io/openrouteservice/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ors
+Group=ors
+WorkingDirectory=/opt/openrouteservice
+Environment=ORS_CONFIG_LOCATION=/opt/openrouteservice/config/ors-config.yml
+# Heap wird beim Installieren aus der CT-RAM berechnet (55 %, min. 512 MB),
+# per JVM_XMS/JVM_XMX überschreibbar. Für große OSM-Extrakte gilt grob:
+# Xmx ≈ PBF-Größe × Anzahl Profile × 2.
+ExecStart=/opt/java/bin/java -Djava.awt.headless=true -Xms__JVM_XMS__ -Xmx__JVM_XMX__ -XX:+UseG1GC -XX:ParallelGCThreads=2 -jar /opt/openrouteservice/ors.jar
+Restart=always
+RestartSec=3
+TimeoutStartSec=120
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/openrouteservice
+
+[Install]
+WantedBy=multi-user.target

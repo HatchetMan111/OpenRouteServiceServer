@@ -1,0 +1,6 @@
+# Laufzeit-/Temp-Dateien
+*.log
+*.tmp
+.env
+.DS_Store
+harness/.out/
