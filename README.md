@@ -233,9 +233,10 @@ server {
 Clients rufen dann `https://routing.example.de/ors/v2/...` mit Header
 `X-API-Key: DEIN-LANGES-GEHEIMES-TOKEN` auf. TLS-Zertifikate gibt es z. B. per `certbot`;
 Caddy erledigt das automatisch. Statt API-Key geht auch Basic Auth (`auth_basic`) oder ein
-vorgeschaltetes API-Gateway. Der Proxy steht entweder auf einem eigenen Host oder im selben
-CT wie ORS (`proxy_pass http://127.0.0.1:8080`); in letzterem Fall Port 8080 zusätzlich per
-Firewall auf das Loopback/den Proxy beschränken.
+vorgeschaltetes API-Gateway. Der Proxy steht entweder auf einem eigenen Host (dann
+`proxy_pass http://<CT-IP>:8080` und Port 8080 nur für die Proxy-IP freigeben) oder im selben
+CT wie ORS (`proxy_pass http://127.0.0.1:8080`; dann Port 8080 von außen komplett blockieren,
+z. B. per PVE-Firewall oder iptables im CT, sodass nur 80/443 des Proxys erreichbar sind).
 
 ### 2. Echte OSM-Daten statt Heidelberg-Test-Extrakt
 
@@ -376,7 +377,8 @@ Isochronen-Properties = `{"center":[8.68787,49.42032],"value":300.0}`.
   Dienst) oder per Karte/Autocomplete als Koordinaten liefern.
 - Offizielle Upstream-Clients (Python-Paket `openrouteservice`, JS-Paket
   `openrouteservice-js`) sprechen dieselbe v2-API; `base_url` dabei auf die eigene Instanz
-  zeigen lassen.
+  zeigen lassen. Ein API-Key im Browser-JavaScript ist für Nutzer sichtbar – für öffentliche
+  Web-Apps besser eine Backend-Forwardschicht oder Session-Auth im Proxy verwenden.
 - Für eine eigene Webkarte/PWA: Karte mit Leaflet, MapLibre oder OpenLayers rendern, Punkte
   über die ORS-Endpunkte routen und das GeoJSON direkt als Layer anzeigen. ORS liefert nur
   Routingdaten/GeoJSON – kein Karten-Tile-Hosting und kein fertiges Frontend.
@@ -397,8 +399,8 @@ Isochronen-Properties = `{"center":[8.68787,49.42032],"value":300.0}`.
   und Höhen-Cache sind neu aufbaubar. Komplettsicherung: `vzdump <ID> --storage <backup> --mode snapshot`.
 - **Kapazität:** Host-RAM ist die entscheidende Größe, nicht die Anzahl der vCPUs. `htop`/
   `free -m` auf dem Host und `journalctl` im CT beobachten; bei `OutOfMemoryError` RAM und
-  `JVM_XMX` erhöhen (Regel: `Xmx ≈ PBF-Größe × Profile × 2`, mindestens ~1,5–2 GB für kleine
-  Extrakte).
+  `JVM_XMX` erhöhen. Erfahrungswerte: Heidelberg läuft mit 1024m Heap, Baden-Württemberg mit
+  ~2176m, Deutschland braucht deutlich mehr (Faustregel `Xmx ≈ PBF-Größe × Profile × 2`).
 
 ## Architektur
 
