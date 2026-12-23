@@ -92,7 +92,7 @@ Ein erneuter Aufruf **ohne** `--update` erkennt einen bestehenden CT mit Hostnam
 | `BRIDGE` | `vmbr0` | Netzwerk-Bridge |
 | `STATIC_IP` / `GATEWAY` | leer (DHCP) | z. B. `STATIC_IP=192.168.1.50/24 GATEWAY=192.168.1.1` |
 | `STORAGE` | Auto-Wahl | Ziel-Storage für den Rootfs |
-| `CT_PASSWORD` | generiert | Root-Passwort des CT |
+| `CT_PASSWORD` | im interaktiven Modus generiert | Root-Passwort des CT (bei `--non-interactive` leer = kein Passwort gesetzt) |
 | `APP_PORT` | `8080` | HTTP-Port von ORS im CT (1024–65535) |
 | `ORS_VERSION` | neuestes Release | Version pinnen, z. B. `v10.2.0` |
 | `JAVA_MAJOR` | `25` | Temurin-JRE-Hauptversion |
@@ -101,7 +101,7 @@ Ein erneuter Aufruf **ohne** `--update` erkennt einen bestehenden CT mit Hostnam
 
 ## Nach der Installation
 
-Der Installer gibt am Ende IP, Port, URLs und das Root-Passwort aus. Typische Adressen:
+Der Installer gibt am Ende IP, Port und URLs aus (im interaktiven Modus auch das Root-Passwort). Typische Adressen:
 
 | Endpunkt | URL |
 |---|---|
@@ -199,9 +199,12 @@ Proxmox-Host (pct)
 
 - **Vorher sichern:** Snapshot/Backup der vorhandenen CTs/VMs bzw. der PVE-Konfiguration
   (`/etc/pve`), bevor ein neuer Container angelegt oder ein Update eingespielt wird.
-- **Root-Passwort:** Der Installer zeigt das Root-Passwort des CT am Ende im Klartext an
-  (und protokolliert es in `/tmp/openrouteservice-install.log`, Modus `600`, auf dem
-  Host). Danach ändern (`pct enter <ID>` → `passwd`).
+- **Root-Passwort:** Im interaktiven Modus fragt der Installer nach einem Root-Passwort
+  (leer = generieren) und zeigt es am Ende im Klartext an; damit steht es auch im
+  Installer-Protokoll `/tmp/openrouteservice-install.log` (Modus `600` auf dem Host).
+  Danach ändern (`pct enter <ID>` → `passwd`). Bei `--non-interactive` ohne
+  `CT_PASSWORD` wird kein Passwort gesetzt; der Zugang läuft dann über
+  `pct enter <ID>` auf dem Host (oder `CT_PASSWORD` explizit mitgeben).
 - **API ohne Authentifizierung:** openrouteservice ist als Routing-Engine für den Betrieb
   hinter Reverse-Proxy/Firewall gedacht. Port 8080 nicht ungeschützt ins Internet
   stellen; Zugriff auf LAN/VPN beschränken, Rate-Limits setzen.
@@ -236,9 +239,11 @@ Idempotenz, Fehlerkette, One-Liner).
 <!-- LIVE-EVIDENCE-START -->
 ## Tests & Live-Nachweis
 
-Stand: **2026-12-23**, getesteter Commit `c67d7fdfdf709f6dead4460d69a582a6a1dcc21d` (`main`),
-Script-SHA-256 `8a64cadffdc256493343349d2e0c30c5dc94b576556bdc76306d14ee4a4974ba`.
-Der One-Liner wurde über die veröffentlichte Raw-URL ausgeführt, nicht aus der lokalen Arbeitskopie.
+Stand: **2026-12-23**. Getestetes Script: Commit
+`c67d7fdfdf709f6dead4460d69a582a6a1dcc21d`, SHA-256
+`8a64cadffdc256493343349d2e0c30c5dc94b576556bdc76306d14ee4a4974ba` (unverändert; dieses
+README wurde danach um die Nachweise ergänzt). Der One-Liner wurde über die veröffentlichte
+Raw-URL ausgeführt, nicht aus der lokalen Arbeitskopie.
 
 ### Lokaler Smoke-Test
 
